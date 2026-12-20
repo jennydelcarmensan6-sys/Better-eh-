@@ -1,0 +1,270 @@
+-- DUCKY LEGIT PC - Enhanced Edition
+-- Para tu propio juego de Roblox
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local pGui = player:WaitForChild("PlayerGui")
+
+local old = pGui:FindFirstChild("DuckyLegitPCGui")
+if old then old:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "DuckyLegitPCGui"
+gui.ResetOnSpawn = false
+gui.Parent = pGui
+
+local box = Instance.new("Frame")
+box.Size = UDim2.fromOffset(235, 278)
+box.Position = UDim2.new(0.05, 0, 0.25, 0)
+box.BackgroundColor3 = Color3.fromRGB(22, 23, 28)
+box.BorderSizePixel = 0
+box.Active = true
+box.Draggable = true
+box.Parent = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 9)
+corner.Parent = box
+
+local function makeBtn(txt, y, col)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -12, 0, 26)
+    b.Position = UDim2.fromOffset(6, y)
+    b.BackgroundColor3 = col
+    b.TextColor3 = Color3.new(1,1,1)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 11
+    b.Text = txt
+    b.BorderSizePixel = 0
+    b.Parent = box
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 5)
+    c.Parent = b
+
+    return b
+end
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -12, 0, 24)
+title.Position = UDim2.fromOffset(6, 4)
+title.BackgroundTransparency = 1
+title.Text = "DUCKY LEGIT PC"
+title.TextColor3 = Color3.new(1,1,1)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.Parent = box
+
+local enabled = false
+local onlyHead = true
+local prediction = true
+
+local fovModes = {85,120,165,200,250,300,400}
+local fovIdx = 1
+
+-- Alpha menor = movimiento más suave
+local smoothModes = {
+    {name = "Baja", value = 0.35},
+    {name = "Media", value = 0.22},
+    {name = "Alta", value = 0.14},
+    {name = "Muy alta", value = 0.10},
+    {name = "Superalta", value = 0.07}
+}
+local smoothIdx = 1
+
+local predictionModes = {0.08, 0.15, 0.22, 0.30}
+local predictionIdx = 2
+
+local btnToggle = makeBtn("Asistencia: OFF", 32,
+    Color3.fromRGB(180,52,52))
+
+local btnBone = makeBtn("Zona: Cabeza", 62,
+    Color3.fromRGB(56,178,88))
+
+local btnFov = makeBtn("FOV: 85 px", 92,
+    Color3.fromRGB(70,95,165))
+
+local btnSmooth = makeBtn("Suavidad: Baja", 122,
+    Color3.fromRGB(105,78,165))
+
+local btnPrediction = makeBtn("Predicción: ON", 152,
+    Color3.fromRGB(56,130,170))
+
+local btnPredictionPower = makeBtn("Predicción: 0.15", 182,
+    Color3.fromRGB(90,110,150))
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -12, 0, 62)
+status.Position = UDim2.fromOffset(6, 212)
+status.BackgroundTransparency = 1
+status.TextColor3 = Color3.fromRGB(210,214,224)
+status.Font = Enum.Font.GothamBold
+status.TextSize = 11
+status.TextWrapped = true
+status.Text = "Estado: Apagado"
+status.Parent = box
+
+local function makeTargetVisible(cam, part, character)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {
+        player.Character
+    }
+
+    local origin = cam.CFrame.Position
+    local direction = part.Position - origin
+    local result = workspace:Raycast(origin, direction, params)
+
+    return not result or result.Instance:IsDescendantOf(character)
+end
+
+local function findBestTarget(cam)
+    local center = Vector2.new(
+        cam.ViewportSize.X / 2,
+        cam.ViewportSize.Y / 2
+    )
+
+    local bestPart = nil
+    local bestName = ""
+    local bestDist = fovModes[fovIdx]
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player and plr.Character then
+
+            local char = plr.Character
+            local hum = char:FindFirstChildOfClass("Humanoid")
+
+            local sameTeam = player.Team ~= nil
+                and plr.Team == player.Team
+
+            if hum and hum.Health > 0 and not sameTeam then
+
+                local part
+
+                if onlyHead then
+                    part = char:FindFirstChild("Head")
+                else
+                    part = char:FindFirstChild("HumanoidRootPart")
+                end
+
+                if part and makeTargetVisible(cam, part, char) then
+                    local pos, onScreen =
+                        cam:WorldToViewportPoint(part.Position)
+
+                    if onScreen and pos.Z > 0 then
+                        local dist = (
+                            Vector2.new(pos.X,pos.Y) - center
+                        ).Magnitude
+
+                        if dist < bestDist then
+                            bestDist = dist
+                            bestPart = part
+                            bestName = plr.DisplayName
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return bestPart, bestName
+end
+
+btnToggle.MouseButton1Click:Connect(function()
+    enabled = not enabled
+
+    btnToggle.Text = "Asistencia: " ..
+        (enabled and "ON" or "OFF")
+
+    btnToggle.BackgroundColor3 = enabled
+        and Color3.fromRGB(56,178,88)
+        or Color3.fromRGB(180,52,52)
+end)
+
+btnBone.MouseButton1Click:Connect(function()
+    onlyHead = not onlyHead
+    btnBone.Text = onlyHead
+        and "Zona: Cabeza"
+        or "Zona: Cuerpo"
+end)
+
+btnFov.MouseButton1Click:Connect(function()
+    fovIdx = fovIdx % #fovModes + 1
+    btnFov.Text = "FOV: " .. fovModes[fovIdx] .. " px"
+end)
+
+btnSmooth.MouseButton1Click:Connect(function()
+    smoothIdx = smoothIdx % #smoothModes + 1
+    btnSmooth.Text = "Suavidad: " ..
+        smoothModes[smoothIdx].name
+end)
+
+btnPrediction.MouseButton1Click:Connect(function()
+    prediction = not prediction
+    btnPrediction.Text = prediction
+        and "Predicción: ON"
+        or "Predicción: OFF"
+end)
+
+btnPredictionPower.MouseButton1Click:Connect(function()
+    predictionIdx = predictionIdx % #predictionModes + 1
+    btnPredictionPower.Text =
+        "Predicción: " .. predictionModes[predictionIdx]
+end)
+
+RunService:BindToRenderStep(
+    "DuckyLegitCamera",
+    Enum.RenderPriority.Camera.Value + 1,
+    function()
+        if not enabled then
+            status.Text = "Estado: Apagado"
+            return
+        end
+
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+
+        local holding =
+            UserInputService:IsMouseButtonPressed(
+                Enum.UserInputType.MouseButton1
+            )
+            or UserInputService:IsMouseButtonPressed(
+                Enum.UserInputType.MouseButton2
+            )
+
+        if not holding then
+            status.Text = "Esperando clic..."
+            return
+        end
+
+        local target, targetName = findBestTarget(cam)
+
+        if target then
+            local aimPosition = target.Position
+
+            if prediction then
+                aimPosition += target.AssemblyLinearVelocity
+                    * predictionModes[predictionIdx]
+            end
+
+            local goal = CFrame.lookAt(
+                cam.CFrame.Position,
+                aimPosition
+            )
+
+            cam.CFrame = cam.CFrame:Lerp(
+                goal,
+                smoothModes[smoothIdx].value
+            )
+
+            status.Text = "Objetivo: " .. targetName ..
+                "\nPredicción: " ..
+                (prediction and "ON" or "OFF")
+        else
+            status.Text = "Sin objetivo visible"
+        end
+    end
+)
