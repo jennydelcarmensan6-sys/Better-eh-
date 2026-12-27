@@ -1,270 +1,456 @@
--- DUCKY LEGIT PC - Enhanced Edition
--- Para tu propio juego de Roblox
+-- ========================================================
+-- DUCKY LEGIT PC - RAYFIELD OCEAN EDITION
+-- ========================================================
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
 
-local player = Players.LocalPlayer
-local pGui = player:WaitForChild("PlayerGui")
+local LocalPlayer = Players.LocalPlayer
 
-local old = pGui:FindFirstChild("DuckyLegitPCGui")
-if old then old:Destroy() end
-
-local gui = Instance.new("ScreenGui")
-gui.Name = "DuckyLegitPCGui"
-gui.ResetOnSpawn = false
-gui.Parent = pGui
-
-local box = Instance.new("Frame")
-box.Size = UDim2.fromOffset(235, 278)
-box.Position = UDim2.new(0.05, 0, 0.25, 0)
-box.BackgroundColor3 = Color3.fromRGB(22, 23, 28)
-box.BorderSizePixel = 0
-box.Active = true
-box.Draggable = true
-box.Parent = gui
-
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 9)
-corner.Parent = box
-
-local function makeBtn(txt, y, col)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, -12, 0, 26)
-    b.Position = UDim2.fromOffset(6, y)
-    b.BackgroundColor3 = col
-    b.TextColor3 = Color3.new(1,1,1)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 11
-    b.Text = txt
-    b.BorderSizePixel = 0
-    b.Parent = box
-
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 5)
-    c.Parent = b
-
-    return b
-end
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -12, 0, 24)
-title.Position = UDim2.fromOffset(6, 4)
-title.BackgroundTransparency = 1
-title.Text = "DUCKY LEGIT PC"
-title.TextColor3 = Color3.new(1,1,1)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 14
-title.Parent = box
-
-local enabled = false
-local onlyHead = true
-local prediction = true
-
-local fovModes = {85,120,165,200,250,300,400}
-local fovIdx = 1
-
--- Alpha menor = movimiento más suave
-local smoothModes = {
-    {name = "Baja", value = 0.35},
-    {name = "Media", value = 0.22},
-    {name = "Alta", value = 0.14},
-    {name = "Muy alta", value = 0.10},
-    {name = "Superalta", value = 0.07}
+-- ========================================================
+-- CONFIGURACIÓN Y ESTADO
+-- ========================================================
+local Config = {
+	AssistEnabled = false,
+	OnlyHead = true,
+	TeamCheck = true,
+	VisibilityCheck = true,
+	FOV = 85,
+	SmoothAlpha = 0.14,      -- Menor = más suave / menos brusco
+	DeadzonePx = 10,         -- Evita micro-temblores cerca del objetivo
+	MaxStepDeg = 2.2,        -- Límite de giro por frame para verse natural
+	PredictionEnabled = true,
+	PredictionTime = 0.15,
+	RequireHold = true,      -- Solo actúa al mantener clic derecho o izquierdo
+	WalkSpeed = 16,
+	JumpPower = 50,
+	InfiniteJump = false,
+	ShowStatusNotify = false
 }
-local smoothIdx = 1
 
-local predictionModes = {0.08, 0.15, 0.22, 0.30}
-local predictionIdx = 2
+local CurrentStatus = "💤 Apagado / Off"
+local LastNotifyTime = 0
+local JumpConn = nil
 
-local btnToggle = makeBtn("Asistencia: OFF", 32,
-    Color3.fromRGB(180,52,52))
+local SmoothPresets = {
+	["🌊 Suave (Legit)"] = 0.08,
+	["🫧 Media"] = 0.14,
+	["⚓ Firme"] = 0.22,
+	["🌀 Baja"] = 0.32
+}
 
-local btnBone = makeBtn("Zona: Cabeza", 62,
-    Color3.fromRGB(56,178,88))
+-- ========================================================
+-- UTILIDADES DE JUGADOR
+-- ========================================================
+local function ApplyPlayerStats()
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
 
-local btnFov = makeBtn("FOV: 85 px", 92,
-    Color3.fromRGB(70,95,165))
-
-local btnSmooth = makeBtn("Suavidad: Baja", 122,
-    Color3.fromRGB(105,78,165))
-
-local btnPrediction = makeBtn("Predicción: ON", 152,
-    Color3.fromRGB(56,130,170))
-
-local btnPredictionPower = makeBtn("Predicción: 0.15", 182,
-    Color3.fromRGB(90,110,150))
-
-local status = Instance.new("TextLabel")
-status.Size = UDim2.new(1, -12, 0, 62)
-status.Position = UDim2.fromOffset(6, 212)
-status.BackgroundTransparency = 1
-status.TextColor3 = Color3.fromRGB(210,214,224)
-status.Font = Enum.Font.GothamBold
-status.TextSize = 11
-status.TextWrapped = true
-status.Text = "Estado: Apagado"
-status.Parent = box
-
-local function makeTargetVisible(cam, part, character)
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = {
-        player.Character
-    }
-
-    local origin = cam.CFrame.Position
-    local direction = part.Position - origin
-    local result = workspace:Raycast(origin, direction, params)
-
-    return not result or result.Instance:IsDescendantOf(character)
+	hum.WalkSpeed = Config.WalkSpeed
+	if hum.UseJumpPower then
+		hum.JumpPower = Config.JumpPower
+	else
+		hum.JumpHeight = math.clamp(Config.JumpPower * 0.145, 7.2, 35)
+	end
 end
 
-local function findBestTarget(cam)
-    local center = Vector2.new(
-        cam.ViewportSize.X / 2,
-        cam.ViewportSize.Y / 2
-    )
-
-    local bestPart = nil
-    local bestName = ""
-    local bestDist = fovModes[fovIdx]
-
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= player and plr.Character then
-
-            local char = plr.Character
-            local hum = char:FindFirstChildOfClass("Humanoid")
-
-            local sameTeam = player.Team ~= nil
-                and plr.Team == player.Team
-
-            if hum and hum.Health > 0 and not sameTeam then
-
-                local part
-
-                if onlyHead then
-                    part = char:FindFirstChild("Head")
-                else
-                    part = char:FindFirstChild("HumanoidRootPart")
-                end
-
-                if part and makeTargetVisible(cam, part, char) then
-                    local pos, onScreen =
-                        cam:WorldToViewportPoint(part.Position)
-
-                    if onScreen and pos.Z > 0 then
-                        local dist = (
-                            Vector2.new(pos.X,pos.Y) - center
-                        ).Magnitude
-
-                        if dist < bestDist then
-                            bestDist = dist
-                            bestPart = part
-                            bestName = plr.DisplayName
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    return bestPart, bestName
+local function SetInfiniteJump(enabled)
+	Config.InfiniteJump = enabled
+	if JumpConn then
+		JumpConn:Disconnect()
+		JumpConn = nil
+	end
+	if enabled then
+		JumpConn = UserInputService.JumpRequest:Connect(function()
+			if not Config.InfiniteJump then return end
+			local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+			if hum then
+				hum:ChangeState(Enum.HumanoidStateType.Jumping)
+			end
+		end)
+	end
 end
 
-btnToggle.MouseButton1Click:Connect(function()
-    enabled = not enabled
-
-    btnToggle.Text = "Asistencia: " ..
-        (enabled and "ON" or "OFF")
-
-    btnToggle.BackgroundColor3 = enabled
-        and Color3.fromRGB(56,178,88)
-        or Color3.fromRGB(180,52,52)
+LocalPlayer.CharacterAdded:Connect(function(char)
+	char:WaitForChild("Humanoid", 5)
+	task.wait(0.1)
+	ApplyPlayerStats()
 end)
 
-btnBone.MouseButton1Click:Connect(function()
-    onlyHead = not onlyHead
-    btnBone.Text = onlyHead
-        and "Zona: Cabeza"
-        or "Zona: Cuerpo"
+-- ========================================================
+-- DETECCIÓN DE OBJETIVO (DISCRETA)
+-- ========================================================
+local function IsTargetVisible(cam, part, character)
+	if not Config.VisibilityCheck then return true end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { LocalPlayer.Character }
+
+	local origin = cam.CFrame.Position
+	local direction = part.Position - origin
+	local result = Workspace:Raycast(origin, direction, params)
+
+	return not result or result.Instance:IsDescendantOf(character)
+end
+
+local function FindBestTarget(cam)
+	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+	local bestPart = nil
+	local bestName = ""
+	local bestDist = Config.FOV
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			local char = plr.Character
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local sameTeam = Config.TeamCheck and LocalPlayer.Team ~= nil and plr.Team == LocalPlayer.Team
+
+			if hum and hum.Health > 0 and not sameTeam then
+				local part = Config.OnlyHead
+					and char:FindFirstChild("Head")
+					or char:FindFirstChild("HumanoidRootPart")
+
+				if part and IsTargetVisible(cam, part, char) then
+					local screenPos, onScreen = cam:WorldToViewportPoint(part.Position)
+					if onScreen and screenPos.Z > 0 then
+						local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+						if dist < bestDist then
+							bestDist = dist
+							bestPart = part
+							bestName = plr.DisplayName
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return bestPart, bestName, bestDist
+end
+
+-- ========================================================
+-- VENTANA RAYFIELD (TEMA OCÉANO)
+-- ========================================================
+local WindowConfig = {
+	Name = "🦆 Ducky Legit PC",
+	LoadingTitle = "🌊 Cargando Ducky Legit PC...",
+	LoadingSubtitle = "Ocean Theme • Legit Assist & Player",
+	Theme = "Ocean",
+	ConfigurationSaving = {
+		Enabled = true,
+		FolderName = "DuckyLegitOcean",
+		FileName = "Config"
+	},
+	KeySystem = false
+}
+
+local okWindow, Window = pcall(function()
+	return Rayfield:CreateWindow(WindowConfig)
 end)
 
-btnFov.MouseButton1Click:Connect(function()
-    fovIdx = fovIdx % #fovModes + 1
-    btnFov.Text = "FOV: " .. fovModes[fovIdx] .. " px"
+if not okWindow or not Window then
+	WindowConfig.Theme = nil
+	Window = Rayfield:CreateWindow(WindowConfig)
+end
+
+-- Pestaña 1: Asistencia
+local AimTab = Window:CreateTab("🎯 Asistencia", 4483362458)
+AimTab:CreateSection("🌊 Control Principal")
+
+AimTab:CreateToggle({
+	Name = "⚡ Asistencia de Cámara (Legit)",
+	CurrentValue = Config.AssistEnabled,
+	Flag = "Ducky_AssistEnabled",
+	Callback = function(v)
+		Config.AssistEnabled = v
+	end
+})
+
+AimTab:CreateToggle({
+	Name = "🖱️ Solo al Mantener Clic (MB1 / MB2)",
+	CurrentValue = Config.RequireHold,
+	Flag = "Ducky_RequireHold",
+	Callback = function(v)
+		Config.RequireHold = v
+	end
+})
+
+AimTab:CreateToggle({
+	Name = "🧠 Zona: Solo Cabeza (OFF = Cuerpo)",
+	CurrentValue = Config.OnlyHead,
+	Flag = "Ducky_OnlyHead",
+	Callback = function(v)
+		Config.OnlyHead = v
+	end
+})
+
+AimTab:CreateToggle({
+	Name = "🛡️ Ignorar Compañeros (Team Check)",
+	CurrentValue = Config.TeamCheck,
+	Flag = "Ducky_TeamCheck",
+	Callback = function(v)
+		Config.TeamCheck = v
+	end
+})
+
+AimTab:CreateToggle({
+	Name = "👁️ Verificar Visibilidad (Raycast)",
+	CurrentValue = Config.VisibilityCheck,
+	Flag = "Ducky_VisCheck",
+	Callback = function(v)
+		Config.VisibilityCheck = v
+	end
+})
+
+AimTab:CreateSection("🎛️ Suavidad y FOV Discreto")
+
+AimTab:CreateSlider({
+	Name = "🔵 Campo de Visión (FOV px)",
+	Range = {45, 260},
+	Increment = 5,
+	Suffix = " px",
+	CurrentValue = Config.FOV,
+	Flag = "Ducky_FOV",
+	Callback = function(v)
+		Config.FOV = v
+	end
+})
+
+AimTab:CreateDropdown({
+	Name = "🌊 Perfil de Suavidad",
+	Options = { "🌊 Suave (Legit)", "🫧 Media", "⚓ Firme", "🌀 Baja" },
+	CurrentOption = { "🫧 Media" },
+	MultipleOptions = false,
+	Flag = "Ducky_SmoothPreset",
+	Callback = function(opt)
+		local selected = type(opt) == "table" and opt[1] or opt
+		if SmoothPresets[selected] then
+			Config.SmoothAlpha = SmoothPresets[selected]
+		end
+	end
+})
+
+AimTab:CreateSlider({
+	Name = "📐 Giro Máximo por Frame (°)",
+	Range = {0.8, 6.0},
+	Increment = 0.2,
+	Suffix = "°",
+	CurrentValue = Config.MaxStepDeg,
+	Flag = "Ducky_MaxStep",
+	Callback = function(v)
+		Config.MaxStepDeg = v
+	end
+})
+
+AimTab:CreateSlider({
+	Name = "🎯 Zona Muerta (Deadzone px)",
+	Range = {0, 30},
+	Increment = 1,
+	Suffix = " px",
+	CurrentValue = Config.DeadzonePx,
+	Flag = "Ducky_Deadzone",
+	Callback = function(v)
+		Config.DeadzonePx = v
+	end
+})
+
+AimTab:CreateSection("🔮 Predicción")
+
+AimTab:CreateToggle({
+	Name = "🔮 Predicción de Movimiento",
+	CurrentValue = Config.PredictionEnabled,
+	Flag = "Ducky_PredEnabled",
+	Callback = function(v)
+		Config.PredictionEnabled = v
+	end
+})
+
+AimTab:CreateSlider({
+	Name = "⏱️ Factor de Predicción",
+	Range = {0.05, 0.35},
+	Increment = 0.01,
+	Suffix = "s",
+	CurrentValue = Config.PredictionTime,
+	Flag = "Ducky_PredTime",
+	Callback = function(v)
+		Config.PredictionTime = v
+	end
+})
+
+-- Pestaña 2: Jugador
+local PlayerTab = Window:CreateTab("🏃 Jugador", 4483362458)
+PlayerTab:CreateSection("⚡ Opciones Básicas")
+
+PlayerTab:CreateSlider({
+	Name = "👟 Velocidad (WalkSpeed)",
+	Range = {16, 80},
+	Increment = 1,
+	Suffix = " spd",
+	CurrentValue = Config.WalkSpeed,
+	Flag = "Ducky_WalkSpeed",
+	Callback = function(v)
+		Config.WalkSpeed = v
+		ApplyPlayerStats()
+	end
+})
+
+PlayerTab:CreateSlider({
+	Name = "🦘 Fuerza de Salto (JumpPower)",
+	Range = {30, 120},
+	Increment = 2,
+	Suffix = " jp",
+	CurrentValue = Config.JumpPower,
+	Flag = "Ducky_JumpPower",
+	Callback = function(v)
+		Config.JumpPower = v
+		ApplyPlayerStats()
+	end
+})
+
+PlayerTab:CreateToggle({
+	Name = "☁️ Salto Infinito",
+	CurrentValue = Config.InfiniteJump,
+	Flag = "Ducky_InfJump",
+	Callback = function(v)
+		SetInfiniteJump(v)
+	end
+})
+
+PlayerTab:CreateButton({
+	Name = "🔄 Restaurar Velocidad y Salto",
+	Callback = function()
+		Config.WalkSpeed = 16
+		Config.JumpPower = 50
+		ApplyPlayerStats()
+		Rayfield:Notify({
+			Title = "🦆 Ducky Legit PC",
+			Content = "🌊 Valores básicos restaurados (16 / 50).",
+			Duration = 2.5
+		})
+	end
+})
+
+PlayerTab:CreateButton({
+	Name = "💀 Reiniciar Personaje",
+	Callback = function()
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum.Health = 0
+		end
+	end
+})
+
+-- Pestaña 3: Info / Ajustes
+local InfoTab = Window:CreateTab("⚙️ Ajustes", 4483362458)
+InfoTab:CreateSection("📡 Estado")
+
+local StatusParagraph = InfoTab:CreateParagraph({
+	Title = "📊 Estado Actual",
+	Content = CurrentStatus
+})
+
+InfoTab:CreateToggle({
+	Name = "🔔 Notificaciones de Objetivo",
+	CurrentValue = Config.ShowStatusNotify,
+	Flag = "Ducky_Notify",
+	Callback = function(v)
+		Config.ShowStatusNotify = v
+	end
+})
+
+InfoTab:CreateButton({
+	Name = "💾 Guardar Configuración",
+	Callback = function()
+		Rayfield:SaveConfiguration()
+		Rayfield:Notify({
+			Title = "🦆 Ducky Legit PC",
+			Content = "✅ Guardado en DuckyLegitOcean/Config.",
+			Duration = 2.5
+		})
+	end
+})
+
+-- ========================================================
+-- BUCLE DE CÁMARA (CORRECCIÓN LIMITADA Y SUAVE)
+-- ========================================================
+RunService:BindToRenderStep("DuckyLegitCameraOcean", Enum.RenderPriority.Camera.Value + 1, function()
+	if not Config.AssistEnabled then
+		CurrentStatus = "💤 Apagado / Off"
+		return
+	end
+
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+
+	local holding = true
+	if Config.RequireHold then
+		holding = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+			or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+	end
+
+	if not holding then
+		CurrentStatus = "🖱️ Esperando clic..."
+		return
+	end
+
+	local target, targetName, distPx = FindBestTarget(cam)
+	if not target then
+		CurrentStatus = "🔎 Sin objetivo visible"
+		return
+	end
+
+	if distPx <= Config.DeadzonePx then
+		CurrentStatus = "🎯 En zona muerta: " .. targetName
+		return
+	end
+
+	local aimPos = target.Position
+	if Config.PredictionEnabled then
+		aimPos += target.AssemblyLinearVelocity * Config.PredictionTime
+	end
+
+	local currentCF = cam.CFrame
+	local goalCF = CFrame.lookAt(currentCF.Position, aimPos)
+	local lerpedCF = currentCF:Lerp(goalCF, Config.SmoothAlpha)
+
+	-- Limita el ángulo máximo por frame para evitar saltos delatores
+	local currentLook = currentCF.LookVector
+	local nextLook = lerpedCF.LookVector
+	local dot = math.clamp(currentLook:Dot(nextLook), -1, 1)
+	local angleDeg = math.deg(math.acos(dot))
+
+	if angleDeg > Config.MaxStepDeg and angleDeg > 0.0001 then
+		local ratio = Config.MaxStepDeg / angleDeg
+		nextLook = currentLook:Lerp(nextLook, ratio).Unit
+		cam.CFrame = CFrame.lookAt(currentCF.Position, currentCF.Position + nextLook)
+	else
+		cam.CFrame = lerpedCF
+	end
+
+	CurrentStatus = string.format("🎯 Objetivo: %s (%.0f px)", targetName, distPx)
+
+	if Config.ShowStatusNotify and (os.clock() - LastNotifyTime) > 4 then
+		LastNotifyTime = os.clock()
+		Rayfield:Notify({
+			Title = "🦆 Ducky Legit PC",
+			Content = CurrentStatus,
+			Duration = 1.5
+		})
+	end
 end)
 
-btnSmooth.MouseButton1Click:Connect(function()
-    smoothIdx = smoothIdx % #smoothModes + 1
-    btnSmooth.Text = "Suavidad: " ..
-        smoothModes[smoothIdx].name
+task.spawn(function()
+	while task.wait(0.6) do
+		if StatusParagraph and StatusParagraph.Set then
+			StatusParagraph:Set({
+				Title = "📊 Estado Actual",
+				Content = CurrentStatus
+			})
+		end
+	end
 end)
-
-btnPrediction.MouseButton1Click:Connect(function()
-    prediction = not prediction
-    btnPrediction.Text = prediction
-        and "Predicción: ON"
-        or "Predicción: OFF"
-end)
-
-btnPredictionPower.MouseButton1Click:Connect(function()
-    predictionIdx = predictionIdx % #predictionModes + 1
-    btnPredictionPower.Text =
-        "Predicción: " .. predictionModes[predictionIdx]
-end)
-
-RunService:BindToRenderStep(
-    "DuckyLegitCamera",
-    Enum.RenderPriority.Camera.Value + 1,
-    function()
-        if not enabled then
-            status.Text = "Estado: Apagado"
-            return
-        end
-
-        local cam = workspace.CurrentCamera
-        if not cam then return end
-
-        local holding =
-            UserInputService:IsMouseButtonPressed(
-                Enum.UserInputType.MouseButton1
-            )
-            or UserInputService:IsMouseButtonPressed(
-                Enum.UserInputType.MouseButton2
-            )
-
-        if not holding then
-            status.Text = "Esperando clic..."
-            return
-        end
-
-        local target, targetName = findBestTarget(cam)
-
-        if target then
-            local aimPosition = target.Position
-
-            if prediction then
-                aimPosition += target.AssemblyLinearVelocity
-                    * predictionModes[predictionIdx]
-            end
-
-            local goal = CFrame.lookAt(
-                cam.CFrame.Position,
-                aimPosition
-            )
-
-            cam.CFrame = cam.CFrame:Lerp(
-                goal,
-                smoothModes[smoothIdx].value
-            )
-
-            status.Text = "Objetivo: " .. targetName ..
-                "\nPredicción: " ..
-                (prediction and "ON" or "OFF")
-        else
-            status.Text = "Sin objetivo visible"
-        end
-    end
-)
