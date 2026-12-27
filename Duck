@@ -1,7 +1,57 @@
--- ========================================================
--- DUCKY LEGIT PC - RAYFIELD OCEAN EDITION
--- ========================================================
-local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+-- Luau | executor-side | Ducky Legit PC, Rayfield Ocean, version tolerante a ejecutores con APIs limitadas
+
+local env = (getgenv and getgenv()) or _G
+
+if env.DuckyCleanup then
+	pcall(env.DuckyCleanup)
+	env.DuckyCleanup = nil
+end
+
+local function safe_http_get(url)
+	local ok, res = pcall(function() return game:HttpGet(url) end)
+	if ok and type(res) == "string" and #res > 0 then return res end
+
+	local req = (type(request) == "function" and request)
+		or (type(http_request) == "function" and http_request)
+		or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+	if req then
+		local ok2, r = pcall(req, { Url = url, Method = "GET" })
+		if ok2 and type(r) == "table" and type(r.Body) == "string" and #r.Body > 0 then
+			return r.Body
+		end
+	end
+	return nil
+end
+
+local function load_rayfield()
+	if type(loadstring) ~= "function" then
+		warn("[Ducky] Este ejecutor no expone loadstring")
+		return nil
+	end
+	local urls = { "https://sirius.menu/rayfield" }
+	for _, url in ipairs(urls) do
+		local src = safe_http_get(url)
+		if src then
+			local fn, err = loadstring(src)
+			if fn then
+				local ok, lib = pcall(fn)
+				if ok and lib then return lib end
+				warn("[Ducky] Rayfield fallo al ejecutar:", lib)
+			else
+				warn("[Ducky] Rayfield no compilo:", err)
+			end
+		else
+			warn("[Ducky] No se pudo descargar:", url)
+		end
+	end
+	return nil
+end
+
+local Rayfield = load_rayfield()
+if not Rayfield then
+	warn("[Ducky] No se pudo cargar Rayfield en este ejecutor, abortando")
+	return
+end
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -9,22 +59,29 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+	warn("[Ducky] LocalPlayer no disponible")
+	return
+end
 
--- ========================================================
--- CONFIGURACIÓN Y ESTADO
--- ========================================================
+local CAN_SAVE = type(writefile) == "function" and type(readfile) == "function"
+	and type(isfolder) == "function" and type(makefolder) == "function"
+if not CAN_SAVE then
+	warn("[Ducky] Sin writefile/readfile: el guardado de configuracion queda desactivado")
+end
+
 local Config = {
 	AssistEnabled = false,
 	OnlyHead = true,
 	TeamCheck = true,
 	VisibilityCheck = true,
 	FOV = 85,
-	SmoothAlpha = 0.14,      -- Menor = más suave / menos brusco
-	DeadzonePx = 10,         -- Evita micro-temblores cerca del objetivo
-	MaxStepDeg = 2.2,        -- Límite de giro por frame para verse natural
+	SmoothAlpha = 0.14,
+	DeadzonePx = 10,
+	MaxStepDeg = 2.2,
 	PredictionEnabled = true,
 	PredictionTime = 0.15,
-	RequireHold = true,      -- Solo actúa al mantener clic derecho o izquierdo
+	RequireHold = true,
 	WalkSpeed = 16,
 	JumpPower = 50,
 	InfiniteJump = false,
@@ -34,6 +91,9 @@ local Config = {
 local CurrentStatus = "💤 Apagado / Off"
 local LastNotifyTime = 0
 local JumpConn = nil
+local CharConn = nil
+local Running = true
+local RENDER_NAME = "DuckyLegitCameraOcean"
 
 local SmoothPresets = {
 	["🌊 Suave (Legit)"] = 0.08,
@@ -42,9 +102,6 @@ local SmoothPresets = {
 	["🌀 Baja"] = 0.32
 }
 
--- ========================================================
--- UTILIDADES DE JUGADOR
--- ========================================================
 local function ApplyPlayerStats()
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -75,27 +132,35 @@ local function SetInfiniteJump(enabled)
 	end
 end
 
-LocalPlayer.CharacterAdded:Connect(function(char)
+CharConn = LocalPlayer.CharacterAdded:Connect(function(char)
 	char:WaitForChild("Humanoid", 5)
 	task.wait(0.1)
 	ApplyPlayerStats()
 end)
 
--- ========================================================
--- DETECCIÓN DE OBJETIVO (DISCRETA)
--- ========================================================
+local function make_raycast_params()
+	local params = RaycastParams.new()
+	local ok = pcall(function()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+	end)
+	if not ok then
+		pcall(function()
+			params.FilterType = Enum.RaycastFilterType.Blacklist
+		end)
+	end
+	params.FilterDescendantsInstances = { LocalPlayer.Character }
+	return params
+end
+
 local function IsTargetVisible(cam, part, character)
 	if not Config.VisibilityCheck then return true end
 
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { LocalPlayer.Character }
-
+	local params = make_raycast_params()
 	local origin = cam.CFrame.Position
 	local direction = part.Position - origin
 	local result = Workspace:Raycast(origin, direction, params)
 
-	return not result or result.Instance:IsDescendantOf(character)
+	return (not result) or result.Instance:IsDescendantOf(character)
 end
 
 local function FindBestTarget(cam)
@@ -111,9 +176,12 @@ local function FindBestTarget(cam)
 			local sameTeam = Config.TeamCheck and LocalPlayer.Team ~= nil and plr.Team == LocalPlayer.Team
 
 			if hum and hum.Health > 0 and not sameTeam then
-				local part = Config.OnlyHead
-					and char:FindFirstChild("Head")
-					or char:FindFirstChild("HumanoidRootPart")
+				local part
+				if Config.OnlyHead then
+					part = char:FindFirstChild("Head")
+				else
+					part = char:FindFirstChild("HumanoidRootPart")
+				end
 
 				if part and IsTargetVisible(cam, part, char) then
 					local screenPos, onScreen = cam:WorldToViewportPoint(part.Position)
@@ -133,16 +201,13 @@ local function FindBestTarget(cam)
 	return bestPart, bestName, bestDist
 end
 
--- ========================================================
--- VENTANA RAYFIELD (TEMA OCÉANO)
--- ========================================================
 local WindowConfig = {
 	Name = "🦆 Ducky Legit PC",
 	LoadingTitle = "🌊 Cargando Ducky Legit PC...",
 	LoadingSubtitle = "Ocean Theme • Legit Assist & Player",
 	Theme = "Ocean",
 	ConfigurationSaving = {
-		Enabled = true,
+		Enabled = CAN_SAVE,
 		FolderName = "DuckyLegitOcean",
 		FileName = "Config"
 	},
@@ -155,10 +220,16 @@ end)
 
 if not okWindow or not Window then
 	WindowConfig.Theme = nil
-	Window = Rayfield:CreateWindow(WindowConfig)
+	local ok2, w2 = pcall(function()
+		return Rayfield:CreateWindow(WindowConfig)
+	end)
+	if not ok2 or not w2 then
+		warn("[Ducky] No se pudo crear la ventana:", w2)
+		return
+	end
+	Window = w2
 end
 
--- Pestaña 1: Asistencia
 local AimTab = Window:CreateTab("🎯 Asistencia", 4483362458)
 AimTab:CreateSection("🌊 Control Principal")
 
@@ -166,45 +237,35 @@ AimTab:CreateToggle({
 	Name = "⚡ Asistencia de Cámara (Legit)",
 	CurrentValue = Config.AssistEnabled,
 	Flag = "Ducky_AssistEnabled",
-	Callback = function(v)
-		Config.AssistEnabled = v
-	end
+	Callback = function(v) Config.AssistEnabled = v end
 })
 
 AimTab:CreateToggle({
 	Name = "🖱️ Solo al Mantener Clic (MB1 / MB2)",
 	CurrentValue = Config.RequireHold,
 	Flag = "Ducky_RequireHold",
-	Callback = function(v)
-		Config.RequireHold = v
-	end
+	Callback = function(v) Config.RequireHold = v end
 })
 
 AimTab:CreateToggle({
 	Name = "🧠 Zona: Solo Cabeza (OFF = Cuerpo)",
 	CurrentValue = Config.OnlyHead,
 	Flag = "Ducky_OnlyHead",
-	Callback = function(v)
-		Config.OnlyHead = v
-	end
+	Callback = function(v) Config.OnlyHead = v end
 })
 
 AimTab:CreateToggle({
 	Name = "🛡️ Ignorar Compañeros (Team Check)",
 	CurrentValue = Config.TeamCheck,
 	Flag = "Ducky_TeamCheck",
-	Callback = function(v)
-		Config.TeamCheck = v
-	end
+	Callback = function(v) Config.TeamCheck = v end
 })
 
 AimTab:CreateToggle({
 	Name = "👁️ Verificar Visibilidad (Raycast)",
 	CurrentValue = Config.VisibilityCheck,
 	Flag = "Ducky_VisCheck",
-	Callback = function(v)
-		Config.VisibilityCheck = v
-	end
+	Callback = function(v) Config.VisibilityCheck = v end
 })
 
 AimTab:CreateSection("🎛️ Suavidad y FOV Discreto")
@@ -216,9 +277,7 @@ AimTab:CreateSlider({
 	Suffix = " px",
 	CurrentValue = Config.FOV,
 	Flag = "Ducky_FOV",
-	Callback = function(v)
-		Config.FOV = v
-	end
+	Callback = function(v) Config.FOV = v end
 })
 
 AimTab:CreateDropdown({
@@ -242,9 +301,7 @@ AimTab:CreateSlider({
 	Suffix = "°",
 	CurrentValue = Config.MaxStepDeg,
 	Flag = "Ducky_MaxStep",
-	Callback = function(v)
-		Config.MaxStepDeg = v
-	end
+	Callback = function(v) Config.MaxStepDeg = v end
 })
 
 AimTab:CreateSlider({
@@ -254,9 +311,7 @@ AimTab:CreateSlider({
 	Suffix = " px",
 	CurrentValue = Config.DeadzonePx,
 	Flag = "Ducky_Deadzone",
-	Callback = function(v)
-		Config.DeadzonePx = v
-	end
+	Callback = function(v) Config.DeadzonePx = v end
 })
 
 AimTab:CreateSection("🔮 Predicción")
@@ -265,9 +320,7 @@ AimTab:CreateToggle({
 	Name = "🔮 Predicción de Movimiento",
 	CurrentValue = Config.PredictionEnabled,
 	Flag = "Ducky_PredEnabled",
-	Callback = function(v)
-		Config.PredictionEnabled = v
-	end
+	Callback = function(v) Config.PredictionEnabled = v end
 })
 
 AimTab:CreateSlider({
@@ -277,12 +330,9 @@ AimTab:CreateSlider({
 	Suffix = "s",
 	CurrentValue = Config.PredictionTime,
 	Flag = "Ducky_PredTime",
-	Callback = function(v)
-		Config.PredictionTime = v
-	end
+	Callback = function(v) Config.PredictionTime = v end
 })
 
--- Pestaña 2: Jugador
 local PlayerTab = Window:CreateTab("🏃 Jugador", 4483362458)
 PlayerTab:CreateSection("⚡ Opciones Básicas")
 
@@ -316,9 +366,7 @@ PlayerTab:CreateToggle({
 	Name = "☁️ Salto Infinito",
 	CurrentValue = Config.InfiniteJump,
 	Flag = "Ducky_InfJump",
-	Callback = function(v)
-		SetInfiniteJump(v)
-	end
+	Callback = function(v) SetInfiniteJump(v) end
 })
 
 PlayerTab:CreateButton({
@@ -339,13 +387,10 @@ PlayerTab:CreateButton({
 	Name = "💀 Reiniciar Personaje",
 	Callback = function()
 		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if hum then
-			hum.Health = 0
-		end
+		if hum then hum.Health = 0 end
 	end
 })
 
--- Pestaña 3: Info / Ajustes
 local InfoTab = Window:CreateTab("⚙️ Ajustes", 4483362458)
 InfoTab:CreateSection("📡 Estado")
 
@@ -358,15 +403,21 @@ InfoTab:CreateToggle({
 	Name = "🔔 Notificaciones de Objetivo",
 	CurrentValue = Config.ShowStatusNotify,
 	Flag = "Ducky_Notify",
-	Callback = function(v)
-		Config.ShowStatusNotify = v
-	end
+	Callback = function(v) Config.ShowStatusNotify = v end
 })
 
 InfoTab:CreateButton({
 	Name = "💾 Guardar Configuración",
 	Callback = function()
-		Rayfield:SaveConfiguration()
+		if not CAN_SAVE then
+			Rayfield:Notify({
+				Title = "🦆 Ducky Legit PC",
+				Content = "⚠️ Este ejecutor no soporta guardado de archivos.",
+				Duration = 3
+			})
+			return
+		end
+		pcall(function() Rayfield:SaveConfiguration() end)
 		Rayfield:Notify({
 			Title = "🦆 Ducky Legit PC",
 			Content = "✅ Guardado en DuckyLegitOcean/Config.",
@@ -375,10 +426,7 @@ InfoTab:CreateButton({
 	end
 })
 
--- ========================================================
--- BUCLE DE CÁMARA (CORRECCIÓN LIMITADA Y SUAVE)
--- ========================================================
-RunService:BindToRenderStep("DuckyLegitCameraOcean", Enum.RenderPriority.Camera.Value + 1, function()
+local function step_camera()
 	if not Config.AssistEnabled then
 		CurrentStatus = "💤 Apagado / Off"
 		return
@@ -411,14 +459,13 @@ RunService:BindToRenderStep("DuckyLegitCameraOcean", Enum.RenderPriority.Camera.
 
 	local aimPos = target.Position
 	if Config.PredictionEnabled then
-		aimPos += target.AssemblyLinearVelocity * Config.PredictionTime
+		aimPos = aimPos + target.AssemblyLinearVelocity * Config.PredictionTime
 	end
 
 	local currentCF = cam.CFrame
 	local goalCF = CFrame.lookAt(currentCF.Position, aimPos)
 	local lerpedCF = currentCF:Lerp(goalCF, Config.SmoothAlpha)
 
-	-- Limita el ángulo máximo por frame para evitar saltos delatores
 	local currentLook = currentCF.LookVector
 	local nextLook = lerpedCF.LookVector
 	local dot = math.clamp(currentLook:Dot(nextLook), -1, 1)
@@ -442,15 +489,38 @@ RunService:BindToRenderStep("DuckyLegitCameraOcean", Enum.RenderPriority.Camera.
 			Duration = 1.5
 		})
 	end
+end
+
+RunService:BindToRenderStep(RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, function()
+	local ok, err = pcall(step_camera)
+	if not ok then
+		CurrentStatus = "⚠️ Error interno"
+		warn("[Ducky] step_camera:", err)
+	end
 end)
 
 task.spawn(function()
-	while task.wait(0.6) do
+	while Running do
+		task.wait(0.6)
 		if StatusParagraph and StatusParagraph.Set then
-			StatusParagraph:Set({
-				Title = "📊 Estado Actual",
-				Content = CurrentStatus
-			})
+			pcall(function()
+				StatusParagraph:Set({
+					Title = "📊 Estado Actual",
+					Content = CurrentStatus
+				})
+			end)
 		end
 	end
 end)
+
+env.DuckyCleanup = function()
+	Running = false
+	pcall(function() RunService:UnbindFromRenderStep(RENDER_NAME) end)
+	if JumpConn then JumpConn:Disconnect() JumpConn = nil end
+	if CharConn then CharConn:Disconnect() CharConn = nil end
+	pcall(function() Rayfield:Destroy() end)
+end
+
+if CAN_SAVE then
+	pcall(function() Rayfield:LoadConfiguration() end)
+end
