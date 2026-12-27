@@ -1,4 +1,4 @@
--- Luau | executor-side | Ducky Legit PC, Rayfield Ocean, version tolerante a ejecutores con APIs limitadas
+-- Luau | executor-side | Ducky Legit PC, Rayfield Ocean + Head Lock, PC + celular
 
 local env = (getgenv and getgenv()) or _G
 
@@ -70,30 +70,48 @@ if not CAN_SAVE then
 	warn("[Ducky] Sin writefile/readfile: el guardado de configuracion queda desactivado")
 end
 
+local IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local HAS_SET_VISIBILITY = type(Rayfield.SetVisibility) == "function"
+local HEAD_KEY = Enum.KeyCode.Q
+
 local Config = {
 	AssistEnabled = false,
+	HeadLockEnabled = false,
 	OnlyHead = true,
 	TeamCheck = true,
 	VisibilityCheck = true,
-	FOV = 85,
+	FOV = IS_MOBILE and 140 or 85,
 	SmoothAlpha = 0.14,
-	DeadzonePx = 10,
-	MaxStepDeg = 2.2,
+	HeadSmoothness = 0.18,
+	DeadzonePx = IS_MOBILE and 14 or 10,
+	MaxStepDeg = IS_MOBILE and 2.8 or 2.2,
 	PredictionEnabled = true,
 	PredictionTime = 0.15,
 	RequireHold = true,
 	WalkSpeed = 16,
 	JumpPower = 50,
 	InfiniteJump = false,
-	ShowStatusNotify = false
+	ShowStatusNotify = false,
+	MobileUI = IS_MOBILE,
+	ShowHeadButton = true,
+	MobileHoldMode = "Mantener",
+	MobileMoveMode = false,
+	HeadMoveMode = false,
+	MobileBtnSize = 78,
+	ShowFovCircle = IS_MOBILE,
+	ShowMenuButton = IS_MOBILE
 }
 
 local CurrentStatus = "💤 Apagado / Off"
-local LastNotifyTime = 0
 local JumpConn = nil
 local CharConn = nil
 local Running = true
+local MobileActive = false
+local MenuVisible = true
+local Conns = {}
 local RENDER_NAME = "DuckyLegitCameraOcean"
+
+local HeadToggle = nil
 
 local SmoothPresets = {
 	["🌊 Suave (Legit)"] = 0.08,
@@ -163,7 +181,7 @@ local function IsTargetVisible(cam, part, character)
 	return (not result) or result.Instance:IsDescendantOf(character)
 end
 
-local function FindBestTarget(cam)
+local function FindBestTarget(cam, forceVisibleHead)
 	local center = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
 	local bestPart = nil
 	local bestName = ""
@@ -177,7 +195,7 @@ local function FindBestTarget(cam)
 
 			if hum and hum.Health > 0 and not sameTeam then
 				local part
-				if Config.OnlyHead then
+				if forceVisibleHead or Config.OnlyHead then
 					part = char:FindFirstChild("Head")
 				else
 					part = char:FindFirstChild("HumanoidRootPart")
@@ -199,6 +217,255 @@ local function FindBestTarget(cam)
 	end
 
 	return bestPart, bestName, bestDist
+end
+
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "DuckyMobileUI"
+Gui.ResetOnSpawn = false
+Gui.IgnoreGuiInset = true
+Gui.DisplayOrder = 50
+
+local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
+if playerGui then
+	Gui.Parent = playerGui
+else
+	warn("[Ducky] PlayerGui no disponible: la UI movil no se mostrara")
+end
+
+local function add_round(inst, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = radius or UDim.new(1, 0)
+	c.Parent = inst
+	return c
+end
+
+local FovCircle = Instance.new("Frame")
+FovCircle.Name = "FovCircle"
+FovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+FovCircle.Position = UDim2.fromScale(0.5, 0.5)
+FovCircle.BackgroundTransparency = 1
+FovCircle.BorderSizePixel = 0
+FovCircle.Active = false
+FovCircle.Parent = Gui
+add_round(FovCircle)
+local fovStroke = Instance.new("UIStroke")
+fovStroke.Thickness = 1.5
+fovStroke.Transparency = 0.35
+fovStroke.Color = Color3.fromRGB(90, 200, 255)
+fovStroke.Parent = FovCircle
+
+local function refresh_fov_circle()
+	FovCircle.Size = UDim2.fromOffset(Config.FOV * 2, Config.FOV * 2)
+	FovCircle.Visible = Config.ShowFovCircle
+end
+
+local AimBtn = Instance.new("TextButton")
+AimBtn.Name = "AimButton"
+AimBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+AimBtn.Position = UDim2.fromScale(0.86, 0.55)
+AimBtn.AutoButtonColor = false
+AimBtn.Text = "🎯"
+AimBtn.TextScaled = true
+AimBtn.Font = Enum.Font.GothamBold
+AimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+AimBtn.BackgroundColor3 = Color3.fromRGB(20, 60, 90)
+AimBtn.BackgroundTransparency = 0.25
+AimBtn.Parent = Gui
+add_round(AimBtn)
+local aimStroke = Instance.new("UIStroke")
+aimStroke.Thickness = 2
+aimStroke.Color = Color3.fromRGB(90, 200, 255)
+aimStroke.Parent = AimBtn
+
+local HeadBtn = Instance.new("TextButton")
+HeadBtn.Name = "HeadLockButton"
+HeadBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+HeadBtn.Position = UDim2.new(1, -80, 0.72, 0)
+HeadBtn.Size = UDim2.fromOffset(124, 42)
+HeadBtn.AutoButtonColor = false
+HeadBtn.Text = "Head: OFF"
+HeadBtn.Font = Enum.Font.GothamBold
+HeadBtn.TextSize = 14
+HeadBtn.TextColor3 = Color3.fromRGB(248, 250, 252)
+HeadBtn.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+HeadBtn.BackgroundTransparency = 0.15
+HeadBtn.Parent = Gui
+add_round(HeadBtn, UDim.new(0, 10))
+local headStroke = Instance.new("UIStroke")
+headStroke.Thickness = 1.5
+headStroke.Color = Color3.fromRGB(90, 200, 255)
+headStroke.Parent = HeadBtn
+
+local function refresh_head_button()
+	HeadBtn.Visible = Config.ShowHeadButton
+	if Config.HeadMoveMode then
+		HeadBtn.Text = "✥ Head"
+		HeadBtn.BackgroundColor3 = Color3.fromRGB(90, 70, 20)
+	elseif Config.HeadLockEnabled then
+		HeadBtn.Text = "Head: ON"
+		HeadBtn.BackgroundColor3 = Color3.fromRGB(22, 101, 52)
+	else
+		HeadBtn.Text = "Head: OFF"
+		HeadBtn.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+	end
+end
+
+local function set_head_lock(state, syncRayfield)
+	Config.HeadLockEnabled = state
+	if state then
+		Config.VisibilityCheck = true
+		Config.OnlyHead = true
+	end
+	refresh_head_button()
+	if syncRayfield and HeadToggle and HeadToggle.Set then
+		pcall(function() HeadToggle:Set(state) end)
+	end
+end
+
+local function refresh_aim_button()
+	local s = Config.MobileBtnSize
+	AimBtn.Size = UDim2.fromOffset(s, s)
+	AimBtn.Visible = Config.MobileUI
+	if Config.MobileMoveMode then
+		AimBtn.Text = "✥"
+		AimBtn.BackgroundColor3 = Color3.fromRGB(90, 70, 20)
+	else
+		AimBtn.Text = "🎯"
+		if MobileActive then
+			AimBtn.BackgroundColor3 = Color3.fromRGB(20, 120, 60)
+		else
+			AimBtn.BackgroundColor3 = Color3.fromRGB(20, 60, 90)
+		end
+	end
+end
+
+local function is_press(input)
+	return input.UserInputType == Enum.UserInputType.Touch
+		or input.UserInputType == Enum.UserInputType.MouseButton1
+end
+
+local aimDragInput, aimDragStart, aimDragOrigin = nil, nil, nil
+local headDragInput, headDragStart, headDragOrigin, headMoved = nil, nil, nil, false
+
+Conns[#Conns + 1] = AimBtn.InputBegan:Connect(function(input)
+	if not is_press(input) then return end
+
+	if Config.MobileMoveMode then
+		aimDragInput = input
+		aimDragStart = input.Position
+		aimDragOrigin = AimBtn.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				aimDragInput = nil
+			end
+		end)
+		return
+	end
+
+	if Config.MobileHoldMode == "Alternar" then
+		MobileActive = not MobileActive
+		refresh_aim_button()
+	else
+		MobileActive = true
+		refresh_aim_button()
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				MobileActive = false
+				refresh_aim_button()
+			end
+		end)
+	end
+end)
+
+Conns[#Conns + 1] = HeadBtn.InputBegan:Connect(function(input)
+	if not is_press(input) then return end
+	if Config.HeadMoveMode or Config.MobileMoveMode then
+		headDragInput = input
+		headDragStart = input.Position
+		headDragOrigin = HeadBtn.Position
+		headMoved = false
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				headDragInput = nil
+			end
+		end)
+	end
+end)
+
+Conns[#Conns + 1] = HeadBtn.Activated:Connect(function()
+	if headMoved then
+		headMoved = false
+		return
+	end
+	if Config.HeadMoveMode or Config.MobileMoveMode then return end
+	set_head_lock(not Config.HeadLockEnabled, true)
+end)
+
+Conns[#Conns + 1] = UserInputService.InputChanged:Connect(function(input)
+	local isMove = input.UserInputType == Enum.UserInputType.Touch
+		or input.UserInputType == Enum.UserInputType.MouseMovement
+	if not isMove then return end
+
+	if aimDragInput and aimDragStart and aimDragOrigin and input == aimDragInput then
+		local d = input.Position - aimDragStart
+		AimBtn.Position = UDim2.new(
+			aimDragOrigin.X.Scale, aimDragOrigin.X.Offset + d.X,
+			aimDragOrigin.Y.Scale, aimDragOrigin.Y.Offset + d.Y
+		)
+	end
+
+	if headDragInput and headDragStart and headDragOrigin and input == headDragInput then
+		local d = input.Position - headDragStart
+		if d.Magnitude > 6 then
+			headMoved = true
+		end
+		HeadBtn.Position = UDim2.new(
+			headDragOrigin.X.Scale, headDragOrigin.X.Offset + d.X,
+			headDragOrigin.Y.Scale, headDragOrigin.Y.Offset + d.Y
+		)
+	end
+end)
+
+Conns[#Conns + 1] = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.KeyCode == HEAD_KEY then
+		set_head_lock(not Config.HeadLockEnabled, true)
+	end
+end)
+
+local MenuBtn = Instance.new("TextButton")
+MenuBtn.Name = "MenuButton"
+MenuBtn.AnchorPoint = Vector2.new(0.5, 0)
+MenuBtn.Position = UDim2.new(0.5, 0, 0, 10)
+MenuBtn.Size = UDim2.fromOffset(44, 44)
+MenuBtn.Text = "🦆"
+MenuBtn.TextScaled = true
+MenuBtn.Font = Enum.Font.GothamBold
+MenuBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MenuBtn.BackgroundColor3 = Color3.fromRGB(20, 60, 90)
+MenuBtn.BackgroundTransparency = 0.25
+MenuBtn.Parent = Gui
+add_round(MenuBtn)
+
+local function refresh_menu_button()
+	MenuBtn.Visible = Config.ShowMenuButton and HAS_SET_VISIBILITY
+end
+
+Conns[#Conns + 1] = MenuBtn.Activated:Connect(function()
+	MenuVisible = not MenuVisible
+	pcall(function() Rayfield:SetVisibility(MenuVisible) end)
+end)
+
+local function refresh_mobile_ui()
+	refresh_fov_circle()
+	refresh_aim_button()
+	refresh_head_button()
+	refresh_menu_button()
+end
+refresh_mobile_ui()
+
+if IS_MOBILE and not HAS_SET_VISIBILITY then
+	warn("[Ducky] Esta version de Rayfield no tiene SetVisibility: el boton 🦆 de menu queda oculto")
 end
 
 local WindowConfig = {
@@ -225,6 +492,7 @@ if not okWindow or not Window then
 	end)
 	if not ok2 or not w2 then
 		warn("[Ducky] No se pudo crear la ventana:", w2)
+		pcall(function() Gui:Destroy() end)
 		return
 	end
 	Window = w2
@@ -240,8 +508,17 @@ AimTab:CreateToggle({
 	Callback = function(v) Config.AssistEnabled = v end
 })
 
+HeadToggle = AimTab:CreateToggle({
+	Name = "🧠 Head Lock (solo visible • Q)",
+	CurrentValue = Config.HeadLockEnabled,
+	Flag = "Ducky_HeadLock",
+	Callback = function(v)
+		set_head_lock(v, false)
+	end
+})
+
 AimTab:CreateToggle({
-	Name = "🖱️ Solo al Mantener Clic (MB1 / MB2)",
+	Name = "🖱️ Solo al Mantener (Clic / Botón 🎯)",
 	CurrentValue = Config.RequireHold,
 	Flag = "Ducky_RequireHold",
 	Callback = function(v) Config.RequireHold = v end
@@ -277,7 +554,10 @@ AimTab:CreateSlider({
 	Suffix = " px",
 	CurrentValue = Config.FOV,
 	Flag = "Ducky_FOV",
-	Callback = function(v) Config.FOV = v end
+	Callback = function(v)
+		Config.FOV = v
+		refresh_fov_circle()
+	end
 })
 
 AimTab:CreateDropdown({
@@ -333,6 +613,103 @@ AimTab:CreateSlider({
 	Callback = function(v) Config.PredictionTime = v end
 })
 
+local MobileTab = Window:CreateTab("📱 Móvil", 4483362458)
+MobileTab:CreateSection("🎯 Botón AIM táctil")
+
+MobileTab:CreateToggle({
+	Name = "📱 Mostrar Botón AIM",
+	CurrentValue = Config.MobileUI,
+	Flag = "Ducky_MobileUI",
+	Callback = function(v)
+		Config.MobileUI = v
+		if not v then MobileActive = false end
+		refresh_aim_button()
+	end
+})
+
+MobileTab:CreateToggle({
+	Name = "🧠 Mostrar Botón Head (PC + Móvil)",
+	CurrentValue = Config.ShowHeadButton,
+	Flag = "Ducky_ShowHeadBtn",
+	Callback = function(v)
+		Config.ShowHeadButton = v
+		refresh_head_button()
+	end
+})
+
+MobileTab:CreateToggle({
+	Name = "✥ Mover Botón Head (arrastra y apaga)",
+	CurrentValue = Config.HeadMoveMode,
+	Flag = "Ducky_HeadMove",
+	Callback = function(v)
+		Config.HeadMoveMode = v
+		refresh_head_button()
+	end
+})
+
+MobileTab:CreateDropdown({
+	Name = "🖐️ Modo del Botón",
+	Options = { "Mantener", "Alternar" },
+	CurrentOption = { Config.MobileHoldMode },
+	MultipleOptions = false,
+	Flag = "Ducky_MobileHoldMode",
+	Callback = function(opt)
+		local selected = type(opt) == "table" and opt[1] or opt
+		if selected == "Mantener" or selected == "Alternar" then
+			Config.MobileHoldMode = selected
+			MobileActive = false
+			refresh_aim_button()
+		end
+	end
+})
+
+MobileTab:CreateToggle({
+	Name = "✥ Mover Botón (arrastra y apaga)",
+	CurrentValue = Config.MobileMoveMode,
+	Flag = "Ducky_MobileMove",
+	Callback = function(v)
+		Config.MobileMoveMode = v
+		MobileActive = false
+		refresh_aim_button()
+		refresh_head_button()
+	end
+})
+
+MobileTab:CreateSlider({
+	Name = "📏 Tamaño del Botón",
+	Range = {50, 120},
+	Increment = 2,
+	Suffix = " px",
+	CurrentValue = Config.MobileBtnSize,
+	Flag = "Ducky_MobileSize",
+	Callback = function(v)
+		Config.MobileBtnSize = v
+		refresh_aim_button()
+	end
+})
+
+MobileTab:CreateSection("🔵 Visual")
+
+MobileTab:CreateToggle({
+	Name = "⭕ Mostrar Círculo FOV",
+	CurrentValue = Config.ShowFovCircle,
+	Flag = "Ducky_ShowFov",
+	Callback = function(v)
+		Config.ShowFovCircle = v
+		refresh_fov_circle()
+	end
+})
+
+MobileTab:CreateToggle({
+	Name = "🦆 Botón para Mostrar/Ocultar Menú",
+	CurrentValue = Config.ShowMenuButton,
+	Flag = "Ducky_ShowMenuBtn",
+	Callback = function(v)
+		Config.ShowMenuButton = v
+		refresh_menu_button()
+	end
+})
+
 local PlayerTab = Window:CreateTab("🏃 Jugador", 4483362458)
 PlayerTab:CreateSection("⚡ Opciones Básicas")
 
@@ -374,153 +751,4 @@ PlayerTab:CreateButton({
 	Callback = function()
 		Config.WalkSpeed = 16
 		Config.JumpPower = 50
-		ApplyPlayerStats()
-		Rayfield:Notify({
-			Title = "🦆 Ducky Legit PC",
-			Content = "🌊 Valores básicos restaurados (16 / 50).",
-			Duration = 2.5
-		})
-	end
-})
-
-PlayerTab:CreateButton({
-	Name = "💀 Reiniciar Personaje",
-	Callback = function()
-		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if hum then hum.Health = 0 end
-	end
-})
-
-local InfoTab = Window:CreateTab("⚙️ Ajustes", 4483362458)
-InfoTab:CreateSection("📡 Estado")
-
-local StatusParagraph = InfoTab:CreateParagraph({
-	Title = "📊 Estado Actual",
-	Content = CurrentStatus
-})
-
-InfoTab:CreateToggle({
-	Name = "🔔 Notificaciones de Objetivo",
-	CurrentValue = Config.ShowStatusNotify,
-	Flag = "Ducky_Notify",
-	Callback = function(v) Config.ShowStatusNotify = v end
-})
-
-InfoTab:CreateButton({
-	Name = "💾 Guardar Configuración",
-	Callback = function()
-		if not CAN_SAVE then
-			Rayfield:Notify({
-				Title = "🦆 Ducky Legit PC",
-				Content = "⚠️ Este ejecutor no soporta guardado de archivos.",
-				Duration = 3
-			})
-			return
-		end
-		pcall(function() Rayfield:SaveConfiguration() end)
-		Rayfield:Notify({
-			Title = "🦆 Ducky Legit PC",
-			Content = "✅ Guardado en DuckyLegitOcean/Config.",
-			Duration = 2.5
-		})
-	end
-})
-
-local function step_camera()
-	if not Config.AssistEnabled then
-		CurrentStatus = "💤 Apagado / Off"
-		return
-	end
-
-	local cam = Workspace.CurrentCamera
-	if not cam then return end
-
-	local holding = true
-	if Config.RequireHold then
-		holding = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
-			or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-	end
-
-	if not holding then
-		CurrentStatus = "🖱️ Esperando clic..."
-		return
-	end
-
-	local target, targetName, distPx = FindBestTarget(cam)
-	if not target then
-		CurrentStatus = "🔎 Sin objetivo visible"
-		return
-	end
-
-	if distPx <= Config.DeadzonePx then
-		CurrentStatus = "🎯 En zona muerta: " .. targetName
-		return
-	end
-
-	local aimPos = target.Position
-	if Config.PredictionEnabled then
-		aimPos = aimPos + target.AssemblyLinearVelocity * Config.PredictionTime
-	end
-
-	local currentCF = cam.CFrame
-	local goalCF = CFrame.lookAt(currentCF.Position, aimPos)
-	local lerpedCF = currentCF:Lerp(goalCF, Config.SmoothAlpha)
-
-	local currentLook = currentCF.LookVector
-	local nextLook = lerpedCF.LookVector
-	local dot = math.clamp(currentLook:Dot(nextLook), -1, 1)
-	local angleDeg = math.deg(math.acos(dot))
-
-	if angleDeg > Config.MaxStepDeg and angleDeg > 0.0001 then
-		local ratio = Config.MaxStepDeg / angleDeg
-		nextLook = currentLook:Lerp(nextLook, ratio).Unit
-		cam.CFrame = CFrame.lookAt(currentCF.Position, currentCF.Position + nextLook)
-	else
-		cam.CFrame = lerpedCF
-	end
-
-	CurrentStatus = string.format("🎯 Objetivo: %s (%.0f px)", targetName, distPx)
-
-	if Config.ShowStatusNotify and (os.clock() - LastNotifyTime) > 4 then
-		LastNotifyTime = os.clock()
-		Rayfield:Notify({
-			Title = "🦆 Ducky Legit PC",
-			Content = CurrentStatus,
-			Duration = 1.5
-		})
-	end
-end
-
-RunService:BindToRenderStep(RENDER_NAME, Enum.RenderPriority.Camera.Value + 1, function()
-	local ok, err = pcall(step_camera)
-	if not ok then
-		CurrentStatus = "⚠️ Error interno"
-		warn("[Ducky] step_camera:", err)
-	end
-end)
-
-task.spawn(function()
-	while Running do
-		task.wait(0.6)
-		if StatusParagraph and StatusParagraph.Set then
-			pcall(function()
-				StatusParagraph:Set({
-					Title = "📊 Estado Actual",
-					Content = CurrentStatus
-				})
-			end)
-		end
-	end
-end)
-
-env.DuckyCleanup = function()
-	Running = false
-	pcall(function() RunService:UnbindFromRenderStep(RENDER_NAME) end)
-	if JumpConn then JumpConn:Disconnect() JumpConn = nil end
-	if CharConn then CharConn:Disconnect() CharConn = nil end
-	pcall(function() Rayfield:Destroy() end)
-end
-
-if CAN_SAVE then
-	pcall(function() Rayfield:LoadConfiguration() end)
-end
+		App
