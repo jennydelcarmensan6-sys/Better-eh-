@@ -747,8 +747,12 @@ PlayerTab:CreateToggle({
 })
 
 PlayerTab:CreateButton({
-	Name = "🔄 Restaurar Velocidad y Salto",
+	Name = "♻️ Restaurar Velocidad y Salto",
 	Callback = function()
 		Config.WalkSpeed = 16
 		Config.JumpPower = 50
-		App
+		ApplyPlayerStats()
+	end
+})
+
+	
